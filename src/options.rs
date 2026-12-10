@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: © 2021 Michael Kefeder
 use std::path::PathBuf;
 
+use exn::Exn;
 use thiserror::Error;
 
 use strum::{EnumMessage, IntoEnumIterator};
@@ -274,14 +275,20 @@ impl UploadOptions {
         self.keywords.split(',').map(String::from).collect()
     }
 
-    pub fn publish_datetime(&self) -> Result<String, OptionsError> {
+    /// Compute the publish datetime string.
+    ///
+    /// Returns an [`Exn`] tree: parse failures are raised where they happen,
+    /// so the frame records the offending value and its source location.
+    pub fn publish_datetime(&self) -> exn::Result<String, OptionsError> {
         let today = chrono::offset::Local::now().naive_local().date();
         match &self.publish_at {
             PublishDate::Asap => Ok(format!("{:?}T00:00:00Z", today)),
             PublishDate::Coming(wd) => {
-                let weekday = wd.parse().map_err(|source| OptionsError::ParseWeekday {
-                    weekday: wd.clone(),
-                    source,
+                let weekday = wd.parse().map_err(|source| {
+                    Exn::new(OptionsError::ParseWeekday {
+                        weekday: wd.clone(),
+                        source,
+                    })
                 })?;
                 Ok(format!(
                     "{:?}T{}Z",
@@ -305,20 +312,22 @@ impl UploadOptions {
             PublishDate::IsoDateTime(datetime) => Ok(format!(
                 "{:?}Z",
                 date_compute::parse_iso_datetime(datetime).map_err(|source| {
-                    OptionsError::ParseDate {
+                    Exn::new(OptionsError::ParseDate {
                         date: datetime.clone(),
                         source,
-                    }
+                    })
                 })?
             )),
         }
     }
 
     /// Parse an ISO 8601 date, reporting which value failed to parse.
-    fn parse_iso_date(&self, date: &str) -> Result<chrono::NaiveDate, OptionsError> {
-        date_compute::parse_iso_date(date).map_err(|source| OptionsError::ParseDate {
-            date: date.to_string(),
-            source,
+    fn parse_iso_date(&self, date: &str) -> exn::Result<chrono::NaiveDate, OptionsError> {
+        date_compute::parse_iso_date(date).map_err(|source| {
+            Exn::new(OptionsError::ParseDate {
+                date: date.to_string(),
+                source,
+            })
         })
     }
 

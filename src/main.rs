@@ -36,8 +36,12 @@ fn find_error<T: std::error::Error + 'static>(frame: &Frame) -> Option<&T> {
 /// Print a YouTube failure that does not abort the run, with its hint.
 fn warn(err: &Exn<YoutubeError>) {
     eprintln!("warning: {err:?}");
-    if let Some(hint) = err.kind().hint() {
+    let kind = err.kind();
+    if let Some(hint) = kind.hint() {
         eprintln!("hint: {hint}");
+    }
+    if kind.is_retryable() {
+        eprintln!("note: re-running the command may succeed");
     }
 }
 
@@ -273,4 +277,57 @@ async fn run() -> Result<(), Exn<AppError>> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Stand-in for a module-level error, so the frame-tree walk can be
+    /// exercised without reaching into a module's private constructors.
+    #[derive(Debug)]
+    struct TestError(String);
+
+    impl std::fmt::Display for TestError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    impl std::error::Error for TestError {}
+
+    /// The shape `run` produces: an `AppError` frame raised over a
+    /// module-level error, which keeps the original cause as a child frame.
+    fn nested_exn() -> Exn<AppError> {
+        Exn::new(TestError("connection refused".to_string()))
+            .raise(TestError("failed to fetch user 42".to_string()))
+            .raise(AppError("uploading video.mov".to_string()))
+    }
+
+    #[test]
+    fn test_find_error_walks_nested_frames() {
+        // The outermost matching frame wins: the module-level context, not
+        // the raw cause buried underneath it.
+        let exn = nested_exn();
+        let found = find_error::<TestError>(exn.frame())
+            .expect("TestError must be found in the tree");
+        assert_eq!(found.0, "failed to fetch user 42");
+    }
+
+    #[test]
+    fn test_find_error_returns_none_for_absent_type() {
+        let exn: Exn<AppError> = Exn::new(AppError("nothing special here".to_string()));
+        assert!(find_error::<TestError>(exn.frame()).is_none());
+    }
+
+    #[test]
+    fn test_debug_output_names_every_frame_and_its_location() {
+        // What `main` prints when a run fails: every frame names the
+        // operation it was doing and records where it was created.
+        let debug = format!("{:?}", nested_exn());
+        assert!(debug.contains("uploading video.mov"), "{debug}");
+        assert!(debug.contains("failed to fetch user 42"), "{debug}");
+        assert!(debug.contains("connection refused"), "{debug}");
+        assert!(debug.contains(", at "), "missing locations in {debug}");
+    }
 }

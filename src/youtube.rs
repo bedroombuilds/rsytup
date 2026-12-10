@@ -84,6 +84,15 @@ impl YoutubeErrorKind {
         }
     }
 
+    /// Whether retrying the failed operation as-is may succeed.
+    ///
+    /// Only [`Self::Temporary`] failures (network errors, 429, 5xx) are worth
+    /// retrying; the other kinds need the user to fix something first
+    /// (sign in again, wait for the quota reset, fix the command line).
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Temporary)
+    }
+
     /// Classify a failed API call by what the caller can do about it.
     fn from_api(err: &google_youtube3::Error) -> Self {
         use google_youtube3::Error;
@@ -425,6 +434,46 @@ mod tests {
         assert_eq!(kind(bad_request(503, "backendError")), Temporary);
         assert_eq!(kind(Error::Io(std::io::Error::other("reset"))), Temporary);
         assert_eq!(kind(Error::Cancelled), Api);
+    }
+
+    #[test]
+    fn test_only_temporary_failures_are_retryable() {
+        use YoutubeErrorKind::*;
+        assert!(Temporary.is_retryable());
+        for kind in [
+            Setup,
+            Unauthorized,
+            QuotaExceeded,
+            Api,
+            File,
+            InvalidOptions,
+            NotFound,
+            NoUploads,
+            UnexpectedResponse,
+        ] {
+            assert!(!kind.is_retryable(), "{kind:?} must not be retryable");
+        }
+    }
+
+    #[test]
+    fn test_kinds_the_user_can_act_on_carry_a_hint() {
+        use YoutubeErrorKind::*;
+        for kind in [
+            Setup,
+            Unauthorized,
+            QuotaExceeded,
+            Temporary,
+            NotFound,
+            NoUploads,
+        ] {
+            assert!(
+                kind.hint().is_some_and(|hint| !hint.is_empty()),
+                "{kind:?} needs a hint"
+            );
+        }
+        for kind in [Api, File, InvalidOptions, UnexpectedResponse] {
+            assert!(kind.hint().is_none(), "{kind:?} must not carry a hint");
+        }
     }
 
     #[test]
