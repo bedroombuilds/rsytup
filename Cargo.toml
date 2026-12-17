@@ -21,6 +21,7 @@ tokio = { version = "1.53.1", features = ["rt-multi-thread", "io-util", "macros"
 webbrowser = "1.2"
 ab_glyph = "0.2.32"
 chrono = { version = "0.4.45", default-features = false }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "serde"] }
 serde_json = "1.0.151"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"]}
 thiserror = "2.0.21"

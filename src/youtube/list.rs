@@ -20,11 +20,22 @@ const ID_BATCH: usize = 50;
 pub struct YtVideoInfo {
     pub id: String,
     pub title: String,
-    pub published_at: Option<DateTime<Utc>>,
+    pub published_at: Option<jiff::Timestamp>,
     pub privacy_status: Option<String>,
     pub url: String,
     pub duration: Option<String>,
     pub description: Option<String>,
+}
+
+/// Convert a `google-youtube3` chrono datetime into a [`jiff::Timestamp`].
+///
+/// This is the only place `list.rs` crosses the chrono boundary; everything
+/// above it works with [`jiff::Timestamp`]. YouTube publish instants are whole
+/// seconds after the epoch, so the sub-second nanoseconds are zero.
+fn to_jiff_timestamp(dt: DateTime<Utc>) -> std::result::Result<jiff::Timestamp, YoutubeError> {
+    jiff::Timestamp::new(dt.timestamp(), dt.timestamp_subsec_nanos() as i32).map_err(|_| {
+        YoutubeError::unexpected(format!("video publish datetime {dt} is out of range"))
+    })
 }
 
 impl YtVideoInfo {
@@ -61,7 +72,7 @@ impl YtVideoInfo {
             id,
             title,
             description: snippet.description,
-            published_at: snippet.published_at,
+            published_at: snippet.published_at.map(to_jiff_timestamp).transpose()?,
             privacy_status: video.status.and_then(|status| status.privacy_status),
             duration: video.content_details.and_then(|details| details.duration),
         })
@@ -175,7 +186,11 @@ pub async fn list_uploads(
                 url: format!("https://www.youtube.com/watch?v={id}"),
                 id,
                 title: snippet.title.unwrap_or_default(),
-                published_at: content_details.video_published_at.or(snippet.published_at),
+                published_at: content_details
+                    .video_published_at
+                    .or(snippet.published_at)
+                    .map(to_jiff_timestamp)
+                    .transpose()?,
                 duration: None, // will be updated by fetch_durations
                 description: snippet.description,
                 privacy_status: item.status.and_then(|status| status.privacy_status),
@@ -339,7 +354,7 @@ pub fn print_table(uploads: &[YtVideoInfo]) {
     for (upload, duration) in uploads.iter().zip(&durations) {
         let published = upload
             .published_at
-            .map(|at| at.format("%Y-%m-%d").to_string())
+            .map(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date().to_string())
             .unwrap_or_else(|| "-".to_string());
         let privacy = upload.privacy_status.as_deref().unwrap_or("-");
         println!(
@@ -385,6 +400,22 @@ mod tests {
         assert_eq!(info.title, "Hello");
         assert_eq!(info.url, "https://www.youtube.com/watch?v=abc");
         assert_eq!(info.duration.as_deref(), Some("PT1M2S"));
+    }
+
+    #[test]
+    fn test_from_video_converts_published_at() {
+        // The chrono -> jiff boundary conversion must preserve the instant,
+        // including the sub-second part.
+        let (secs, nanos) = (1_700_000_000, 500_000_000);
+        let mut video = video(Some("Hello"));
+        video.snippet.as_mut().unwrap().published_at =
+            Some(chrono::DateTime::from_timestamp(secs, nanos).unwrap());
+
+        let info = YtVideoInfo::from_video(video).unwrap();
+        assert_eq!(
+            info.published_at,
+            Some(jiff::Timestamp::new(secs, nanos as i32).unwrap())
+        );
     }
 
     #[test]

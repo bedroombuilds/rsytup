@@ -239,14 +239,18 @@ pub async fn new_hub() -> Result<Hub, YoutubeError> {
 
 /// Parse a publish datetime string into a UTC Date-Time
 fn parse_publish_datetime(s: &str) -> Result<chrono::DateTime<chrono::Utc>, YoutubeError> {
-    for fmt in ["%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%SZ"] {
-        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(s, fmt) {
-            return Ok(naive.and_utc());
-        }
-    }
-    bail!(YoutubeError::invalid_options(format!(
-        "parsing publish datetime `{s}`"
-    )))
+    let ts = s
+        .parse::<jiff::Timestamp>()
+        .or_raise(|| {
+            YoutubeError::invalid_options(format!("parsing publish datetime `{s}`"))
+        })?;
+    // `google-youtube3`'s `VideoStatus.publish_at` is a chrono type, so convert
+    // across that boundary here. Publish instants are whole seconds after the
+    // epoch, so the sub-second nanoseconds are zero.
+    chrono::DateTime::<chrono::Utc>::from_timestamp(ts.as_second(), ts.subsec_nanosecond() as u32)
+        .ok_or_raise(|| {
+            YoutubeError::invalid_options(format!("publish datetime `{s}` is out of range"))
+        })
 }
 
 /// Upload a local file to your YouTube channel.

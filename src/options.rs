@@ -31,8 +31,8 @@ pub enum OptionsError {
     ParseWeekday {
         /// The offending weekday name.
         weekday: String,
-        /// The underlying parse error from `FromStr`.
-        source: chrono::ParseWeekdayError,
+        /// The underlying weekday parse error.
+        source: jiff::Error,
     },
 
     /// A date / date-time in `iso-date` or `iso-date-time` is not ISO 8601.
@@ -41,7 +41,7 @@ pub enum OptionsError {
         /// The offending date / date-time value.
         date: String,
         /// The underlying date parse error.
-        source: chrono::ParseError,
+        source: jiff::Error,
     },
 
     /// `--file` has no file name (e.g. `..` or `/`) to derive a title from.
@@ -280,24 +280,24 @@ impl UploadOptions {
     /// Returns an [`Exn`] tree: parse failures are raised where they happen,
     /// so the frame records the offending value and its source location.
     pub fn publish_datetime(&self) -> exn::Result<String, OptionsError> {
-        let today = chrono::offset::Local::now().naive_local().date();
+        let today = jiff::Zoned::now().date();
         match &self.publish_at {
-            PublishDate::Asap => Ok(format!("{:?}T00:00:00Z", today)),
+            PublishDate::Asap => Ok(format!("{}T00:00:00Z", today)),
             PublishDate::Coming(wd) => {
-                let weekday = wd.parse().map_err(|source| {
+                let weekday = date_compute::parse_weekday(wd).map_err(|source| {
                     Exn::new(OptionsError::ParseWeekday {
                         weekday: wd.clone(),
                         source,
                     })
                 })?;
                 Ok(format!(
-                    "{:?}T{}Z",
+                    "{}T{}Z",
                     date_compute::coming_weekday(today, weekday),
                     self.publish_time
                 ))
             }
             PublishDate::WeeksFromEpisode => Ok(format!(
-                "{:?}T{}Z",
+                "{}T{}Z",
                 date_compute::add_weeks(
                     self.parse_iso_date(&self.first_episode_date)?,
                     self.episode_nr()?,
@@ -305,24 +305,26 @@ impl UploadOptions {
                 self.publish_time
             )),
             PublishDate::IsoDate(date) => Ok(format!(
-                "{:?}T{}Z",
+                "{}T{}Z",
                 self.parse_iso_date(date)?,
                 self.publish_time
             )),
-            PublishDate::IsoDateTime(datetime) => Ok(format!(
-                "{:?}Z",
-                date_compute::parse_iso_datetime(datetime).map_err(|source| {
+            PublishDate::IsoDateTime(datetime) => {
+                let parsed = date_compute::parse_iso_datetime(datetime).map_err(|source| {
                     Exn::new(OptionsError::ParseDate {
                         date: datetime.clone(),
                         source,
                     })
-                })?
-            )),
+                })?;
+                // Render as `<date> <time>Z`, matching the previous
+                // `NaiveDateTime` Debug formatting (space date-time separator).
+                Ok(format!("{} {}Z", parsed.date(), parsed.time()))
+            }
         }
     }
 
     /// Parse an ISO 8601 date, reporting which value failed to parse.
-    fn parse_iso_date(&self, date: &str) -> exn::Result<chrono::NaiveDate, OptionsError> {
+    fn parse_iso_date(&self, date: &str) -> exn::Result<jiff::civil::Date, OptionsError> {
         date_compute::parse_iso_date(date).map_err(|source| {
             Exn::new(OptionsError::ParseDate {
                 date: date.to_string(),
